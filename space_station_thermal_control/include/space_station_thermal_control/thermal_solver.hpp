@@ -12,6 +12,8 @@
 #include "std_msgs/msg/string.hpp"
 #include <random>
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
+#include <visualization_msgs/msg/marker_array.hpp>
+#include <geometry_msgs/msg/point.hpp>
 #include "space_station_thermal_control/msg/thermal_node_data_array.hpp"
 #include "space_station_thermal_control/msg/thermal_node_data.hpp"
 #include "space_station_thermal_control/msg/thermal_link_flows_array.hpp"
@@ -26,6 +28,7 @@ struct ThermalNode
   double temperature;
   double heat_capacity;
   double internal_power;
+  geometry_msgs::msg::Point position;
 };
 
 struct ThermalLink
@@ -58,6 +61,7 @@ private:
   rclcpp::Client<space_station_thermal_control::srv::NodeHeatFlow>::SharedPtr cooling_client_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr diag_pub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_callback_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   bool enable_failure_ = false;
   bool enable_cooling_ = true;
 

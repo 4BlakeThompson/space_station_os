@@ -4,6 +4,7 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <urdf/model.h>
 #include <random>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 ThermalSolverNode::ThermalSolverNode()
 : Node("thermal_solver_node")
@@ -24,6 +25,8 @@ ThermalSolverNode::ThermalSolverNode()
     "/thermals/diagnostics", 10);
   cooling_client_ = this->create_client<space_station_thermal_control::srv::NodeHeatFlow>(
     "/internal_loop_cooling");
+  marker_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>(
+    "/thermal/visualization", 1);
 
   this->declare_parameter("enable_failure", false);
   this->declare_parameter("enable_cooling", true);
@@ -74,6 +77,9 @@ void ThermalSolverNode::parseURDF(const std::string &urdf_string)
     node.temperature = temp_dist(rng_);
     node.heat_capacity = capacity_dist(rng_);
     node.internal_power = power_dist(rng_);
+    node.position.x = joint->parent_to_joint_origin_transform.position.x;
+    node.position.y = joint->parent_to_joint_origin_transform.position.y;
+    node.position.z = joint->parent_to_joint_origin_transform.position.z;
     thermal_nodes_[joint->name] = node;
     initial_temperatures_[joint->name] = node.temperature;
 
@@ -223,31 +229,72 @@ void ThermalSolverNode::updateSimulation()
     data.temperature = node.temperature;
     data.heat_capacity = node.heat_capacity;
     data.internal_power = node.internal_power;
+
     node_msg.nodes.push_back(data);
   }
   node_pub_->publish(node_msg);
 
   // Publish heat flux across links
   space_station_thermal_control::msg::ThermalLinkFlowsArray link_msg;
-      for (const auto &link : thermal_links_) {
-      space_station_thermal_control::msg::ThermalLinkFlows l;
-      l.node_a = link.from;
-      l.node_b = link.to;
-      l.conductance = link.conductance;
-
-      // Retrieve temperature of the joint itself (as node_a)
-      double T_a = 0.0;
-      if (auto it = thermal_nodes_.find(link.joint_name); it != thermal_nodes_.end()) {
-        T_a = it->second.temperature;
-      }
-
-      // Simulate base_link (or surrounding environment) as fixed temp
-      double T_b = 293.15;  
-
-      l.heat_flow = link.conductance * (T_a - T_b);
-      link_msg.links.push_back(l);
+  for (const auto &link : thermal_links_) {
+    space_station_thermal_control::msg::ThermalLinkFlows l;
+    l.node_a = link.from;
+    l.node_b = link.to;
+    l.conductance = link.conductance;
+    // Retrieve temperature of the joint itself (as node_a)
+    double T_a = 0.0;
+    if (auto it = thermal_nodes_.find(link.joint_name); it != thermal_nodes_.end()) {
+      T_a = it->second.temperature;
     }
-   link_pub_->publish(link_msg);
+    // Simulate base_link (or surrounding environment) as fixed temp
+    double T_b = 293.15;
+    l.heat_flow = link.conductance * (T_a - T_b);
+    link_msg.links.push_back(l);
+  }
+  link_pub_->publish(link_msg);
+
+  // Publish visualization markers
+  visualization_msgs::msg::MarkerArray marker_array;
+  int id = 0;
+  // Hardcoded ranges for now
+  double min_temp = 300.0, max_temp = 400.0;
+  double min_capacity = 500.0, max_capacity = 1500.0;
+  double min_power = 30.0, max_power = 60.0;
+  for (const auto& [name, node] : thermal_nodes_) {
+    visualization_msgs::msg::Marker marker;
+    marker.header.frame_id = "base_link";
+    marker.header.stamp = this->now();
+    marker.ns = "thermal_nodes";
+    marker.id = id++;
+    marker.type = visualization_msgs::msg::Marker::SPHERE;
+    marker.action = visualization_msgs::msg::Marker::ADD;
+    marker.pose.position = node.position;
+    double capacity_scale = std::clamp((node.heat_capacity - min_capacity) / (max_capacity - min_capacity), 0.1, 2.0);
+    marker.scale.x = capacity_scale;
+    marker.scale.y = capacity_scale;
+    marker.scale.z = capacity_scale;
+    double t = std::clamp((node.temperature - min_temp) / (max_temp - min_temp), 0.0, 1.0);
+    marker.color.r = t;
+    marker.color.g = 0.0;
+    marker.color.b = 1.0 - t;
+    marker.color.a = 1.0;
+    marker_array.markers.push_back(marker);
+
+    visualization_msgs::msg::Marker text_marker = marker;
+    text_marker.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+    text_marker.text = name + ": " + std::to_string(int(node.temperature)) + "K\n" +
+      "C: " + std::to_string(int(node.heat_capacity)) + " J/K";
+    text_marker.pose.position.z += capacity_scale;
+    text_marker.id = id++;
+    text_marker.scale.z = 0.3;
+    text_marker.color.r = 1.0;
+    text_marker.color.g = 1.0;
+    text_marker.color.b = 1.0;
+    text_marker.color.a = 1.0;
+    marker_array.markers.push_back(text_marker);
+  }
+  marker_pub_->publish(marker_array);
+
 }
 
 int main(int argc, char **argv)
